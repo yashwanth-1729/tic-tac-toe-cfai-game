@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Tic-Tac-Toe AI</title>
+<!-- empty favicon to silence the /favicon.ico 404 -->
+<link rel="icon" href="data:," />
+<style>
+  body {
+    font-family: system-ui, "Segoe UI", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    margin: 0;
+    background: #f1f5f9;
+    color: #1e293b;
+  }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  #status { height: 24px; margin: 10px 0 16px; font-weight: 600; font-size: 16px; }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(3, 84px);
+    gap: 8px;
+  }
+  .cell {
+    width: 84px; height: 84px;
+    font-size: 40px; font-weight: 700;
+    border: 2px solid #cbd5e1;
+    border-radius: 10px;
+    background: #fff;
+    cursor: pointer;
+    transition: background 0.1s;
+  }
+  .cell:hover:not(:disabled) { background: #eef2ff; }
+  .cell:disabled { cursor: default; }
+  .cell.x { color: #2563eb; }   /* you */
+  .cell.o { color: #dc2626; }   /* AI  */
+  .cell.win { background: #bbf7d0; border-color: #22c55e; }
+  .controls { margin-top: 20px; display: flex; gap: 8px; align-items: center; }
+  .diff, #reset {
+    padding: 8px 14px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  .diff.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+  #reset { background: #1e293b; color: #fff; border-color: #1e293b; }
+  .hint { margin-top: 14px; font-size: 12px; color: #64748b; }
+</style>
+</head>
+<body>
+  <h1>Tic-Tac-Toe</h1>
+  <div id="status"></div>
+  <div id="board"></div>
+
+  <div class="controls">
+    <button class="diff" data-level="easy">Easy</button>
+    <button class="diff" data-level="medium">Medium</button>
+    <button class="diff active" data-level="hard">Hard</button>
+    <button id="reset">New Game</button>
+  </div>
+  <div class="hint">You are X · AI is O · Hard mode is unbeatable</div>
+
+<script>
+  // ---------- Game logic (same minimax as the console version) ----------
+  const HUMAN = "X", AI = "O";
+  const LINES = [
+    [0,1,2],[3,4,5],[6,7,8],
+    [0,3,6],[1,4,7],[2,5,8],
+    [0,4,8],[2,4,6]
+  ];
+
+  function winnerInfo(b) {
+    for (const [a, c, d] of LINES) {
+      if (b[a] && b[a] === b[c] && b[a] === b[d]) return { player: b[a], line: [a, c, d] };
+    }
+    return null;
+  }
+  const isFull = b => b.every(x => x);
+  function available(b) { const r = []; b.forEach((x, i) => { if (!x) r.push(i); }); return r; }
+
+  // Minimax + alpha-beta pruning. AI maximizes, human minimizes.
+  function minimax(b, depth, isMax, alpha, beta, maxDepth) {
+    const w = winnerInfo(b);
+    if (w && w.player === AI) return 10 - depth;
+    if (w && w.player === HUMAN) return depth - 10;
+    if (isFull(b) || depth >= maxDepth) return 0;
+
+    if (isMax) {
+      let best = -Infinity;
+      for (const m of available(b)) {
+        b[m] = AI;
+        best = Math.max(best, minimax(b, depth + 1, false, alpha, beta, maxDepth));
+        b[m] = null;                      // backtrack
+        alpha = Math.max(alpha, best);
+        if (beta <= alpha) break;         // prune
+      }
+      return best;
+    } else {
+      let best = Infinity;
+      for (const m of available(b)) {
+        b[m] = HUMAN;
+        best = Math.min(best, minimax(b, depth + 1, true, alpha, beta, maxDepth));
+        b[m] = null;                      // backtrack
+        beta = Math.min(beta, best);
+        if (beta <= alpha) break;         // prune
+      }
+      return best;
+    }
+  }
+  function bestMove(b, maxDepth) {
+    let bestScore = -Infinity, chosen = null;
+    for (const m of available(b)) {
+      b[m] = AI;
+      const s = minimax(b, 0, false, -Infinity, Infinity, maxDepth);
+      b[m] = null;
+      if (s > bestScore) { bestScore = s; chosen = m; }
+    }
+    return chosen;
+  }
+  function aiMove(b) {
+    const a = available(b);
+    if (!a.length) return null;
+    if (difficulty === "easy")   return a[Math.floor(Math.random() * a.length)];
+    if (difficulty === "medium") return bestMove(b, 2);
+    return bestMove(b, Infinity);         // hard = unbeatable
+  }
+
+  // ---------- State + rendering ----------
+  let board, over, busy, difficulty = "hard";
+  const boardEl = document.getElementById("board");
+  const statusEl = document.getElementById("status");
+
+  function newGame() {
+    board = Array(9).fill(null);
+    over = false;
+    busy = false;
+    render();
+  }
+
+  function play(i) {
+    if (over || busy || board[i]) return;
+    board[i] = HUMAN;
+    check();
+    render();
+    if (!over) {                          // let the AI respond
+      busy = true;
+      setTimeout(() => { aiTurn(); busy = false; render(); }, 300);
+    }
+  }
+
+  function aiTurn() {
+    const m = aiMove(board);
+    if (m !== null) board[m] = AI;
+    check();
+  }
+
+  function check() {
+    if (winnerInfo(board) || isFull(board)) over = true;
+  }
+
+  function render() {
+    const info = winnerInfo(board);
+    if (info && info.player === HUMAN) statusEl.textContent = "🎉 You win!";
+    else if (info && info.player === AI) statusEl.textContent = "🤖 AI wins";
+    else if (isFull(board)) statusEl.textContent = "🤝 It's a draw";
+    else if (busy) statusEl.textContent = "AI is thinking…";
+    else statusEl.textContent = "Your turn (X)";
+
+    boardEl.innerHTML = "";
+    board.forEach((c, i) => {
+      const cell = document.createElement("button");
+      cell.className = "cell"
+        + (c === "X" ? " x" : c === "O" ? " o" : "")
+        + (info && info.line.includes(i) ? " win" : "");
+      cell.textContent = c || "";
+      cell.disabled = !!c || over || busy;
+      cell.addEventListener("click", () => play(i));
+      boardEl.appendChild(cell);
+    });
+  }
+
+  // ---------- Controls ----------
+  document.querySelectorAll(".diff").forEach(btn => {
+    btn.addEventListener("click", () => {
+      difficulty = btn.dataset.level;
+      document.querySelectorAll(".diff").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      newGame();
+    });
+  });
+  document.getElementById("reset").addEventListener("click", newGame);
+
+  newGame();
+</script>
+</body>
+</html>
