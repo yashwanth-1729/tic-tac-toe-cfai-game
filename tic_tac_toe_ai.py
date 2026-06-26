@@ -2,25 +2,31 @@
 =====================================================================
         TIC-TAC-TOE (XO-XO)  with an AI opponent
 =====================================================================
-A console-based Tic-Tac-Toe game where you play against a computer
-that uses the MINIMAX algorithm (with Alpha-Beta pruning) to choose
-its moves.
+A console-based Tic-Tac-Toe game where you (X) play against a computer
+(O) that uses the MINIMAX algorithm (with Alpha-Beta pruning).
+
+The AI always plays PERFECTLY, so it is mathematically UNBEATABLE --
+the best you can ever do is force a draw.
+
+Move scoring:
+  After every move you make, the move is graded by comparing it (with
+  minimax) against every other move you could have played:
+
+      Excellent ->  +3   (best move, and it mattered -- a worse choice
+                          would have let the AI win)
+      Good      ->  +1   (best move in a calm position)
+      Bad       ->  -1   (you worsened your outcome, but not the worst)
+      Worst     ->  -2   (the single worst move -- hands the AI the win)
 
 Key Data Structures & Algorithm concepts demonstrated:
   * Board represented as a 1-D list of 9 cells (indices 0..8).
   * Recursion + Backtracking  -> the minimax search tree.
   * Game-tree search          -> minimax decision rule.
-  * Alpha-Beta pruning        -> optimisation that skips branches
-                                 that cannot influence the result.
-
-Difficulty levels:
-  1. EASY    -> AI plays random moves.
-  2. MEDIUM  -> AI looks only a few moves ahead (depth-limited minimax).
-  3. HARD    -> Full minimax: the AI is mathematically UNBEATABLE.
+  * Alpha-Beta pruning        -> skips branches that cannot change the
+                                 result.
 =====================================================================
 """
 
-import random
 import math
 
 # Symbols used on the board.
@@ -92,7 +98,7 @@ def game_over(board):
 # ---------------------------------------------------------------------
 #  The AI brain : MINIMAX with Alpha-Beta pruning
 # ---------------------------------------------------------------------
-def minimax(board, depth, is_maximizing, alpha, beta, max_depth=math.inf):
+def minimax(board, depth, is_maximizing, alpha, beta):
     """
     Minimax recursively explores every possible continuation of the
     game and returns a score for the current board position.
@@ -101,7 +107,7 @@ def minimax(board, depth, is_maximizing, alpha, beta, max_depth=math.inf):
         * The human ('X') is the MINIMIZING player -> wants a low score.
 
     Scoring (depth is included so the AI prefers FASTER wins and
-    SLOWER losses, which makes it play in a more "human-smart" way):
+    SLOWER losses):
 
         AI wins      -> +10 - depth
         Human wins   -> -10 + depth
@@ -110,7 +116,7 @@ def minimax(board, depth, is_maximizing, alpha, beta, max_depth=math.inf):
     Alpha-Beta pruning:
         alpha = best score the maximizer can already guarantee.
         beta  = best score the minimizer can already guarantee.
-        When alpha >= beta further exploration cannot change the
+        When beta <= alpha further exploration cannot change the
         outcome, so we stop (prune) that branch.
     """
     win = winner(board)
@@ -118,16 +124,15 @@ def minimax(board, depth, is_maximizing, alpha, beta, max_depth=math.inf):
         return 10 - depth
     if win == HUMAN:
         return depth - 10
-    if is_full(board) or depth >= max_depth:
-        return 0  # draw, or we hit the depth limit (medium difficulty)
+    if is_full(board):
+        return 0
 
     if is_maximizing:
         best = -math.inf
         for move in available_moves(board):
             board[move] = AI
-            score = minimax(board, depth + 1, False, alpha, beta, max_depth)
+            best = max(best, minimax(board, depth + 1, False, alpha, beta))
             board[move] = EMPTY          # backtrack
-            best = max(best, score)
             alpha = max(alpha, best)
             if beta <= alpha:
                 break                    # prune remaining moves
@@ -136,25 +141,21 @@ def minimax(board, depth, is_maximizing, alpha, beta, max_depth=math.inf):
         best = math.inf
         for move in available_moves(board):
             board[move] = HUMAN
-            score = minimax(board, depth + 1, True, alpha, beta, max_depth)
+            best = min(best, minimax(board, depth + 1, True, alpha, beta))
             board[move] = EMPTY          # backtrack
-            best = min(best, score)
             beta = min(beta, best)
             if beta <= alpha:
                 break                    # prune remaining moves
         return best
 
 
-def best_move(board, max_depth=math.inf):
-    """
-    Use minimax to find the AI's optimal move.  Returns the board
-    index where the AI should play.
-    """
+def ai_move(board):
+    """Return the AI's optimal (unbeatable) move index using minimax."""
     best_score = -math.inf
     chosen = None
     for move in available_moves(board):
         board[move] = AI
-        score = minimax(board, 0, False, -math.inf, math.inf, max_depth)
+        score = minimax(board, 0, False, -math.inf, math.inf)
         board[move] = EMPTY
         if score > best_score:
             best_score = score
@@ -162,17 +163,44 @@ def best_move(board, max_depth=math.inf):
     return chosen
 
 
-def ai_move(board, difficulty):
-    """Pick the AI's move according to the chosen difficulty level."""
-    if difficulty == "easy":
-        # Plays purely at random.
-        return random.choice(available_moves(board))
-    elif difficulty == "medium":
-        # Depth-limited minimax -> beatable but reasonably tough.
-        return best_move(board, max_depth=2)
-    else:  # "hard"
-        # Full minimax -> unbeatable.
-        return best_move(board)
+# ---------------------------------------------------------------------
+#  Move grading
+# ---------------------------------------------------------------------
+def grade_move(board, move):
+    """
+    Grade the human's chosen move by scoring (via minimax) EVERY move
+    they could have made, assuming the AI plays perfectly afterwards.
+
+    The human is the minimiser, so a LOWER minimax score is better for
+    the human.  Returns a (label, points) tuple.
+    """
+    scores = {}
+    for m in available_moves(board):
+        board[m] = HUMAN
+        # After the human plays, it is the AI's (maximiser's) turn.
+        scores[m] = minimax(board, 0, True, -math.inf, math.inf)
+        board[m] = EMPTY
+    values = list(scores.values())
+    best = min(values)            # best outcome the human could reach
+    worst = max(values)           # worst possible blunder
+    played = scores[move]
+
+    # Outcome bucket from the human's view: 0 = human wins, 1 = draw, 2 = loses
+    def bucket(s):
+        return 0 if s < 0 else (1 if s == 0 else 2)
+
+    best_b, worst_b, played_b = bucket(best), bucket(worst), bucket(played)
+
+    if played == best:
+        # Optimal move -- was it critical (a worse choice would have hurt)?
+        if worst_b > best_b and best_b <= 1:
+            return ("Excellent", 3)
+        return ("Good", 1)
+    if played_b > best_b:
+        # You downgraded the outcome (e.g. a draw was available, now you lose).
+        return ("Worst", -2) if played == worst else ("Bad", -1)
+    # Same outcome category, just not the exact-best value (rare): not a blunder.
+    return ("Good", 1)
 
 
 # ---------------------------------------------------------------------
@@ -195,44 +223,32 @@ def human_move(board):
         return pos
 
 
-def choose_difficulty():
-    """Ask the player which difficulty they want."""
-    print("Choose difficulty:")
-    print("  1. Easy   (random AI)")
-    print("  2. Medium (looks a few moves ahead)")
-    print("  3. Hard   (unbeatable minimax AI)")
-    mapping = {"1": "easy", "2": "medium", "3": "hard"}
-    while True:
-        choice = input("Enter 1, 2 or 3: ").strip()
-        if choice in mapping:
-            return mapping[choice]
-        print("  -> Invalid choice, try again.")
-
-
 # ---------------------------------------------------------------------
 #  Main game loop
 # ---------------------------------------------------------------------
 def play_game():
     print("=" * 45)
     print("        TIC-TAC-TOE  -  You (X) vs AI (O)")
+    print("   The AI plays perfectly -- it is UNBEATABLE.")
     print("=" * 45)
 
-    difficulty = choose_difficulty()
     board = new_board()
-
-    # Let the human decide who starts.
-    first = input("Do you want to go first? (y/n): ").strip().lower()
-    human_turn = first != "n"
+    total = 0            # running move-score total
+    human_turn = True    # you (X) always go first
 
     print_board(board)
 
     while not game_over(board):
         if human_turn:
             move = human_move(board)
+            label, pts = grade_move(board, move)     # grade BEFORE placing
             board[move] = HUMAN
+            total += pts
+            sign = "+" if pts > 0 else ""
+            print(f"  -> {label} move ({sign}{pts}).   Total score: {total}")
         else:
             print("AI is thinking...")
-            move = ai_move(board, difficulty)
+            move = ai_move(board)
             board[move] = AI
             print(f"AI plays position {move + 1}.")
         print_board(board)
@@ -241,11 +257,12 @@ def play_game():
     # Announce the result.
     win = winner(board)
     if win == HUMAN:
-        print("Congratulations - YOU WIN!  (impressive against minimax!)")
+        print("Congratulations - YOU WIN!  (that should be impossible!)")
     elif win == AI:
         print("The AI wins. Better luck next time!")
     else:
-        print("It's a DRAW.")
+        print("It's a DRAW - well played against a perfect opponent!")
+    print(f"Final move score: {total}")
 
 
 def main():

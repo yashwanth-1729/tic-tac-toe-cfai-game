@@ -4,7 +4,6 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Tic-Tac-Toe AI</title>
-<!-- empty favicon to silence the /favicon.ico 404 -->
 <link rel="icon" href="data:," />
 <style>
   body {
@@ -19,7 +18,13 @@
     color: #1e293b;
   }
   h1 { font-size: 24px; margin: 0 0 4px; }
-  #status { height: 24px; margin: 10px 0 16px; font-weight: 600; font-size: 16px; }
+  #status { height: 22px; margin: 8px 0 4px; font-weight: 600; font-size: 16px; }
+  #score { font-size: 20px; font-weight: 700; margin: 2px 0; }
+  #feedback { height: 20px; font-size: 14px; font-weight: 600; margin-bottom: 14px; }
+  #feedback.excellent { color: #16a34a; }
+  #feedback.good      { color: #2563eb; }
+  #feedback.bad       { color: #ea580c; }
+  #feedback.worst     { color: #dc2626; }
   #board {
     display: grid;
     grid-template-columns: repeat(3, 84px);
@@ -39,35 +44,30 @@
   .cell.x { color: #2563eb; }   /* you */
   .cell.o { color: #dc2626; }   /* AI  */
   .cell.win { background: #bbf7d0; border-color: #22c55e; }
-  .controls { margin-top: 20px; display: flex; gap: 8px; align-items: center; }
-  .diff, #reset {
-    padding: 8px 14px;
-    border: 1px solid #cbd5e1;
+  #reset {
+    margin-top: 20px;
+    padding: 9px 18px;
+    border: 1px solid #1e293b;
     border-radius: 8px;
-    background: #fff;
+    background: #1e293b;
+    color: #fff;
     cursor: pointer;
     font-size: 14px;
   }
-  .diff.active { background: #2563eb; color: #fff; border-color: #2563eb; }
-  #reset { background: #1e293b; color: #fff; border-color: #1e293b; }
-  .hint { margin-top: 14px; font-size: 12px; color: #64748b; }
+  .hint { margin-top: 14px; font-size: 12px; color: #64748b; text-align: center; max-width: 300px; }
 </style>
 </head>
 <body>
   <h1>Tic-Tac-Toe</h1>
   <div id="status"></div>
+  <div id="score">Score: 0</div>
+  <div id="feedback"></div>
   <div id="board"></div>
-
-  <div class="controls">
-    <button class="diff" data-level="easy">Easy</button>
-    <button class="diff" data-level="medium">Medium</button>
-    <button class="diff active" data-level="hard">Hard</button>
-    <button id="reset">New Game</button>
-  </div>
-  <div class="hint">You are X · AI is O · Hard mode is unbeatable</div>
+  <button id="reset">New Game</button>
+  <div class="hint">You are X · the AI is O and plays perfectly (unbeatable).<br>Each of your moves is graded: Excellent +3 · Good +1 · Bad −1 · Worst −2</div>
 
 <script>
-  // ---------- Game logic (same minimax as the console version) ----------
+  // ---------- Game logic ----------
   const HUMAN = "X", AI = "O";
   const LINES = [
     [0,1,2],[3,4,5],[6,7,8],
@@ -84,71 +84,106 @@
   const isFull = b => b.every(x => x);
   function available(b) { const r = []; b.forEach((x, i) => { if (!x) r.push(i); }); return r; }
 
-  // Minimax + alpha-beta pruning. AI maximizes, human minimizes.
-  function minimax(b, depth, isMax, alpha, beta, maxDepth) {
+  // Minimax + alpha-beta. AI maximizes, human minimizes.
+  function minimax(b, depth, isMax, alpha, beta) {
     const w = winnerInfo(b);
     if (w && w.player === AI) return 10 - depth;
     if (w && w.player === HUMAN) return depth - 10;
-    if (isFull(b) || depth >= maxDepth) return 0;
+    if (isFull(b)) return 0;
 
     if (isMax) {
       let best = -Infinity;
       for (const m of available(b)) {
         b[m] = AI;
-        best = Math.max(best, minimax(b, depth + 1, false, alpha, beta, maxDepth));
-        b[m] = null;                      // backtrack
+        best = Math.max(best, minimax(b, depth + 1, false, alpha, beta));
+        b[m] = null;
         alpha = Math.max(alpha, best);
-        if (beta <= alpha) break;         // prune
+        if (beta <= alpha) break;
       }
       return best;
     } else {
       let best = Infinity;
       for (const m of available(b)) {
         b[m] = HUMAN;
-        best = Math.min(best, minimax(b, depth + 1, true, alpha, beta, maxDepth));
-        b[m] = null;                      // backtrack
+        best = Math.min(best, minimax(b, depth + 1, true, alpha, beta));
+        b[m] = null;
         beta = Math.min(beta, best);
-        if (beta <= alpha) break;         // prune
+        if (beta <= alpha) break;
       }
       return best;
     }
   }
-  function bestMove(b, maxDepth) {
+
+  // AI always plays the optimal (unbeatable) move.
+  function aiMove(b) {
     let bestScore = -Infinity, chosen = null;
     for (const m of available(b)) {
       b[m] = AI;
-      const s = minimax(b, 0, false, -Infinity, Infinity, maxDepth);
+      const s = minimax(b, 0, false, -Infinity, Infinity);
       b[m] = null;
       if (s > bestScore) { bestScore = s; chosen = m; }
     }
     return chosen;
   }
-  function aiMove(b) {
-    const a = available(b);
-    if (!a.length) return null;
-    if (difficulty === "easy")   return a[Math.floor(Math.random() * a.length)];
-    if (difficulty === "medium") return bestMove(b, 2);
-    return bestMove(b, Infinity);         // hard = unbeatable
+
+  // ---------- Move grading ----------
+  // Score every move the human could make on board `b` (assuming the AI then
+  // plays perfectly), and rank the move they actually chose.
+  // Human is the minimizer, so a LOWER minimax score is better for the human.
+  function gradeMove(b, move) {
+    const scoreMap = {};
+    for (const m of available(b)) {
+      b[m] = HUMAN;
+      scoreMap[m] = minimax(b, 0, true, -Infinity, Infinity); // AI (maximizer) to move
+      b[m] = null;
+    }
+    const scores = Object.values(scoreMap);
+    const best = Math.min(...scores);   // best the human could achieve
+    const worst = Math.max(...scores);  // worst possible blunder
+    const played = scoreMap[move];
+
+    // outcome bucket from the human's view: 0 = human wins, 1 = draw, 2 = human loses
+    const bucket = s => (s < 0 ? 0 : s === 0 ? 1 : 2);
+    const bestB = bucket(best), worstB = bucket(worst), playedB = bucket(played);
+
+    if (played === best) {
+      // optimal move — was it a critical one (a worse choice would have hurt)?
+      if (worstB > bestB && bestB <= 1) return { label: "Excellent", pts: 3 };
+      return { label: "Good", pts: 1 };
+    }
+    if (playedB > bestB) {
+      // you downgraded the outcome (e.g. a draw was available, now you can lose)
+      return played === worst ? { label: "Worst", pts: -2 } : { label: "Bad", pts: -1 };
+    }
+    // same outcome category, just not the exact-best value (rare): not a real blunder
+    return { label: "Good", pts: 1 };
   }
 
   // ---------- State + rendering ----------
-  let board, over, busy, difficulty = "hard";
+  let board, over, busy, totalPoints, lastVerdict;
   const boardEl = document.getElementById("board");
   const statusEl = document.getElementById("status");
+  const scoreEl = document.getElementById("score");
+  const feedbackEl = document.getElementById("feedback");
 
   function newGame() {
     board = Array(9).fill(null);
     over = false;
     busy = false;
+    totalPoints = 0;
+    lastVerdict = null;
     render();
   }
 
   function play(i) {
     if (over || busy || board[i]) return;
+    const verdict = gradeMove(board, i);   // grade BEFORE placing the move
     board[i] = HUMAN;
+    totalPoints += verdict.pts;
+    lastVerdict = verdict;
     check();
     render();
-    if (!over) {                          // let the AI respond
+    if (!over) {
       busy = true;
       setTimeout(() => { aiTurn(); busy = false; render(); }, 300);
     }
@@ -172,6 +207,16 @@
     else if (busy) statusEl.textContent = "AI is thinking…";
     else statusEl.textContent = "Your turn (X)";
 
+    scoreEl.textContent = "Score: " + totalPoints;
+    if (lastVerdict) {
+      const sign = lastVerdict.pts > 0 ? "+" : "";
+      feedbackEl.textContent = "Last move: " + lastVerdict.label + " (" + sign + lastVerdict.pts + ")";
+      feedbackEl.className = lastVerdict.label.toLowerCase();
+    } else {
+      feedbackEl.textContent = "";
+      feedbackEl.className = "";
+    }
+
     boardEl.innerHTML = "";
     board.forEach((c, i) => {
       const cell = document.createElement("button");
@@ -185,17 +230,7 @@
     });
   }
 
-  // ---------- Controls ----------
-  document.querySelectorAll(".diff").forEach(btn => {
-    btn.addEventListener("click", () => {
-      difficulty = btn.dataset.level;
-      document.querySelectorAll(".diff").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      newGame();
-    });
-  });
   document.getElementById("reset").addEventListener("click", newGame);
-
   newGame();
 </script>
 </body>
